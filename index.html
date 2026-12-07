@@ -1,0 +1,671 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Editor Pro V8</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial}
+header{background:#17243a;padding:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h2{font-size:19px;margin:0}
+button{border:0;padding:10px 13px;border-radius:8px;background:#293e5d;color:white;font-weight:bold;cursor:pointer}
+button.active,.primary{background:#2478f2}
+.success{background:#168b61}
+.danger{background:#d94343}
+.toolbar,.settings{display:flex;align-items:center;gap:7px;padding:10px;background:#1b2a40;flex-wrap:wrap}
+.toolbar{overflow-x:auto;flex-wrap:nowrap}
+.toolbar button{white-space:nowrap}
+input{padding:9px;border-radius:7px;border:1px solid #52647d;background:#263b59;color:white;max-width:120px}
+#status{background:#111d30;color:#b9d7ff;padding:10px;font-size:13px}
+#workspace{padding:15px 5px 50px;min-height:70vh;overflow:auto;text-align:center}
+.page{position:relative;display:inline-block;margin:10px auto;background:white;box-shadow:0 5px 25px #0008}
+.page canvas{display:block}
+.overlay{position:absolute;top:0;left:0;touch-action:none}
+#empty{color:#9aabc2;padding:65px 15px;line-height:1.8}
+#empty strong{font-size:23px;color:white}
+#loading{display:none;text-align:center;padding:12px;color:#b9d7ff}
+#textDialog{display:none;position:fixed;inset:0;background:#000b;z-index:100;align-items:center;justify-content:center;padding:20px}
+.dialog{background:#1b2940;padding:20px;border-radius:14px;width:100%;max-width:350px}
+.dialog input[type=text],.dialog input[type=number]{width:100%;max-width:none;margin:6px 0 13px}
+.dialog label{display:block;margin-top:10px;font-size:13px}
+.dialog-actions{display:flex;gap:8px;margin-top:18px}
+.dialog-actions button{flex:1}
+#selectionInfo{color:#9ecbff;font-size:12px;padding:8px;background:#142137}
+</style>
+</head>
+<body>
+
+<header>
+<h2>📄 PDF Editor Pro V8</h2>
+<div style="display:flex;gap:7px;flex-wrap:wrap">
+<button class="success" onclick="addBlankPDF()">＋ Tambah PDF</button>
+<button class="primary" onclick="document.getElementById('pdfFile').click()">📂 Buka PDF</button>
+</div>
+<input id="pdfFile" type="file" accept="application/pdf" hidden>
+</header>
+
+<div class="toolbar">
+<button id="selectBtn" class="active" onclick="setTool('select')">👆 Select</button>
+<button id="textBtn" onclick="setTool('text')">Teks</button>
+<button id="penBtn" onclick="setTool('pen')">✏️ Pena</button>
+<button id="highlightBtn" onclick="setTool('highlight')">🖍 Stabilo</button>
+<button id="imageBtn" onclick="chooseImage()">🖼 Gambar</button>
+<button onclick="undo()">↶ Undo</button>
+<button class="danger" onclick="clearPage()">Hapus edit</button>
+<button onclick="deleteSelected()">Hapus objek</button>
+</div>
+
+<div id="selectionInfo">Select: ketuk objek lalu geser untuk memindahkannya.</div>
+
+<div class="settings">
+<label>Warna <input type="color" id="color" value="#ff2020"></label>
+<label>Ukuran <input type="number" id="size" value="22" min="5" max="100"></label>
+<button onclick="changeZoom(-.15)">−</button>
+<span id="zoomLabel">100%</span>
+<button onclick="changeZoom(.15)">＋</button>
+</div>
+
+<div class="settings">
+<button onclick="previousPage()">◀ Sebelumnya</button>
+<span id="pageInfo">Belum ada PDF</span>
+<button onclick="nextPage()">Berikutnya ▶</button>
+<button class="primary" onclick="savePDF()">💾 Simpan PDF</button>
+</div>
+
+<div id="status">PDF Editor siap digunakan. Silakan buat atau buka PDF.</div>
+<div id="loading">Sedang memproses...</div>
+
+<div id="workspace">
+<div id="empty">
+<strong>PDF Editor Pro V8</strong><br>
+Editor siap digunakan.<br>
+Klik Tambah PDF untuk membuat halaman putih A4.
+</div>
+</div>
+
+<input type="file" id="imageFile" accept="image/*" hidden>
+
+<div id="textDialog">
+<div class="dialog">
+<h3>📝 Tambah Teks</h3>
+<label>Tulisan</label>
+<input type="text" id="textValue" placeholder="Masukkan tulisan...">
+<label>Warna teks</label>
+<input type="color" id="textColor" value="#ff0000">
+<label>Ukuran teks</label>
+<input type="number" id="textSize" value="24" min="5" max="100">
+<div class="dialog-actions">
+<button onclick="cancelText()">Batal</button>
+<button class="primary" onclick="confirmText()">Tambahkan</button>
+</div>
+</div>
+</div>
+
+<script>
+"use strict";
+
+/* LIBRARY */
+
+let PDFJS=null,PDFLIB=null,ready=false;
+
+const PDF_SOURCES=[
+{
+script:"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+worker:"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+},
+{
+script:"https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js",
+worker:"https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"
+},
+{
+script:"https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js",
+worker:"https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js"
+}
+];
+
+const LIB_SOURCES=[
+"https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js",
+"https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"
+];
+
+function loadScript(url){
+return new Promise((resolve,reject)=>{
+const s=document.createElement("script");
+s.src=url;
+s.onload=resolve;
+s.onerror=()=>reject(Error("CDN gagal"));
+document.head.appendChild(s);
+});
+}
+
+async function initialize(){
+try{
+status("Menyiapkan editor...");
+for(const source of PDF_SOURCES){
+try{
+if(!window.pdfjsLib)await loadScript(source.script);
+if(window.pdfjsLib){
+PDFJS=window.pdfjsLib;
+PDFJS.GlobalWorkerOptions.workerSrc=source.worker;
+break;
+}
+}catch(e){}
+}
+if(!PDFJS)throw Error("PDF.js tidak tersedia");
+
+for(const url of LIB_SOURCES){
+try{
+if(!window.PDFLib)await loadScript(url);
+if(window.PDFLib){PDFLIB=window.PDFLib;break;}
+}catch(e){}
+}
+if(!PDFLIB)throw Error("PDF-lib tidak tersedia");
+
+ready=true;
+status("PDF Editor siap digunakan!");
+}catch(e){
+console.error(e);
+status("Library gagal dimuat. Periksa internet dan muat ulang.");
+}
+}
+initialize();
+
+/* STATE */
+
+let pdfDoc=null,originalBytes=null;
+let totalPages=0,currentPage=1,zoom=1;
+let tool="select",pageData={};
+let imageToPlace=null,textPosition=null,textPage=null;
+let drawing=false,dragging=false;
+let selectedIndex=-1,dragStart=null;
+let undoHistory={};
+let renderID=0;
+
+const workspace=document.getElementById("workspace");
+
+function status(t){
+document.getElementById("status").textContent=t;
+}
+function showLoading(v){
+document.getElementById("loading").style.display=v?"block":"none";
+}
+
+/* HISTORY */
+
+function snapshot(n){
+if(!undoHistory[n])undoHistory[n]=[];
+const copy=pageData[n].items.map(item=>({
+...item,
+points:item.points?item.points.map(p=>({...p})):undefined
+}));
+undoHistory[n].push(copy);
+if(undoHistory[n].length>30)undoHistory[n].shift();
+}
+
+/* CREATE PDF */
+
+async function addBlankPDF(){
+if(!ready)return status("Library belum siap.");
+try{
+showLoading(true);
+const doc=await PDFLIB.PDFDocument.create();
+doc.addPage([595.28,841.89]);
+originalBytes=await doc.save();
+await openPDFBytes(originalBytes);
+status("PDF putih A4 berhasil dibuat!");
+}catch(e){status("Gagal membuat PDF: "+e.message);}
+finally{showLoading(false);}
+}
+
+/* OPEN PDF */
+
+document.getElementById("pdfFile").onchange=async e=>{
+const file=e.target.files[0];
+if(!file)return;
+if(!ready){status("Library belum siap.");return;}
+try{
+showLoading(true);
+status("Membuka PDF...");
+originalBytes=await file.arrayBuffer();
+await openPDFBytes(originalBytes);
+status("PDF berhasil dibuka!");
+}catch(e){
+console.error(e);
+status("Gagal membuka PDF: "+e.message);
+}finally{
+showLoading(false);
+e.target.value="";
+}
+};
+
+async function openPDFBytes(bytes){
+pdfDoc=await PDFJS.getDocument({data:bytes.slice(0)}).promise;
+totalPages=pdfDoc.numPages;
+currentPage=1;
+zoom=1;
+pageData={};
+undoHistory={};
+selectedIndex=-1;
+
+for(let i=1;i<=totalPages;i++){
+const page=await pdfDoc.getPage(i);
+const v=page.getViewport({scale:1});
+pageData[i]={width:v.width,height:v.height,items:[]};
+}
+document.getElementById("empty").style.display="none";
+await renderPage(1);
+setTool("select");
+}
+
+/* RENDER */
+
+async function renderPage(n){
+if(!pdfDoc)return;
+const id=++renderID;
+const page=await pdfDoc.getPage(n);
+const viewport=page.getViewport({scale:zoom});
+if(id!==renderID)return;
+
+workspace.innerHTML="";
+const wrapper=document.createElement("div");
+wrapper.className="page";
+wrapper.style.width=viewport.width+"px";
+wrapper.style.height=viewport.height+"px";
+
+const canvas=document.createElement("canvas");
+canvas.width=Math.ceil(viewport.width);
+canvas.height=Math.ceil(viewport.height);
+
+const overlay=document.createElement("canvas");
+overlay.className="overlay";
+overlay.width=canvas.width;
+overlay.height=canvas.height;
+overlay.style.width=viewport.width+"px";
+overlay.style.height=viewport.height+"px";
+
+wrapper.append(canvas,overlay);
+workspace.appendChild(wrapper);
+
+await page.render({
+canvasContext:canvas.getContext("2d"),
+viewport
+}).promise;
+
+if(id!==renderID)return;
+drawItems(n,overlay);
+setupOverlay(n,overlay);
+document.getElementById("pageInfo").textContent="Halaman "+n+" / "+totalPages;
+document.getElementById("zoomLabel").textContent=Math.round(zoom*100)+"%";
+}
+
+/* BOUNDS */
+
+function getBounds(item){
+if(item.type==="text"){
+const c=document.createElement("canvas");
+const ctx=c.getContext("2d");
+ctx.font="bold "+item.size+"px Arial";
+return{x:item.x,y:item.y,w:Math.max(20,ctx.measureText(item.text).width),h:item.size*1.4};
+}
+if(item.type==="image")return{x:item.x,y:item.y,w:item.width,h:item.height};
+if(item.points?.length){
+const xs=item.points.map(p=>p.x),ys=item.points.map(p=>p.y);
+const pad=item.size*2+5;
+return{
+x:Math.min(...xs)-pad,
+y:Math.min(...ys)-pad,
+w:Math.max(...xs)-Math.min(...xs)+pad*2,
+h:Math.max(...ys)-Math.min(...ys)+pad*2
+};
+}
+return null;
+}
+
+function hitTest(n,p){
+const items=pageData[n].items;
+for(let i=items.length-1;i>=0;i--){
+const b=getBounds(items[i]);
+if(b&&p.x>=b.x-5&&p.x<=b.x+b.w+5&&p.y>=b.y-5&&p.y<=b.y+b.h+5)return i;
+}
+return -1;
+}
+
+/* DRAW OBJECTS */
+
+function drawItems(n,canvas){
+const ctx=canvas.getContext("2d");
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+pageData[n].items.forEach((item,index)=>{
+if(item.type==="text"){
+ctx.save();
+ctx.fillStyle=item.color;
+ctx.font="bold "+item.size+"px Arial";
+ctx.textBaseline="top";
+ctx.fillText(item.text,item.x,item.y);
+ctx.restore();
+}
+
+if(item.type==="pen"||item.type==="highlight"){
+if(item.points.length<2)return;
+ctx.save();
+ctx.beginPath();
+ctx.moveTo(item.points[0].x,item.points[0].y);
+item.points.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));
+ctx.strokeStyle=item.color;
+ctx.lineWidth=item.type==="highlight"?item.size*2:item.size;
+ctx.lineCap="round";
+ctx.lineJoin="round";
+if(item.type==="highlight")ctx.globalAlpha=.35;
+ctx.stroke();
+ctx.restore();
+}
+
+if(item.type==="image"&&item.img){
+ctx.drawImage(item.img,item.x,item.y,item.width,item.height);
+}
+
+if(tool==="select"&&index===selectedIndex){
+const b=getBounds(item);
+if(b){
+ctx.save();
+ctx.strokeStyle="#1687ff";
+ctx.lineWidth=2;
+ctx.setLineDash([6,4]);
+ctx.strokeRect(b.x,b.y,b.w,b.h);
+ctx.setLineDash([]);
+ctx.fillStyle="#1687ff";
+[[b.x,b.y],[b.x+b.w,b.y],[b.x,b.y+b.h],[b.x+b.w,b.y+b.h]].forEach(([x,y])=>ctx.fillRect(x-4,y-4,8,8));
+ctx.restore();
+}
+}
+});
+}
+
+/* TOOL */
+
+function setTool(name){
+tool=name;
+document.querySelectorAll(".toolbar button").forEach(b=>b.classList.remove("active"));
+const map={select:"selectBtn",text:"textBtn",pen:"penBtn",highlight:"highlightBtn",image:"imageBtn"};
+if(map[name])document.getElementById(map[name]).classList.add("active");
+selectedIndex=-1;
+document.getElementById("selectionInfo").textContent=
+name==="select"?"Select: ketuk objek lalu geser untuk memindahkannya.":"Mode aktif: "+name.toUpperCase();
+if(pdfDoc)renderPage(currentPage);
+status("Mode: "+name.toUpperCase());
+}
+
+function getColor(){return document.getElementById("color").value;}
+function getSize(){return Math.max(5,Math.min(100,Number(document.getElementById("size").value)||22));}
+
+function getPosition(e,canvas){
+const r=canvas.getBoundingClientRect();
+return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};
+}
+
+/* TEXT */
+
+function openTextDialog(p,n){
+textPosition=p;textPage=n;
+document.getElementById("textValue").value="";
+document.getElementById("textColor").value=getColor();
+document.getElementById("textSize").value=getSize();
+document.getElementById("textDialog").style.display="flex";
+setTimeout(()=>document.getElementById("textValue").focus(),100);
+}
+
+function cancelText(){
+document.getElementById("textDialog").style.display="none";
+textPosition=null;textPage=null;
+setTool("select");
+}
+
+function confirmText(){
+const value=document.getElementById("textValue").value.trim();
+if(!value)return alert("Masukkan teks!");
+if(!textPosition||!pageData[textPage])return cancelText();
+
+snapshot(textPage);
+pageData[textPage].items.push({
+type:"text",text:value,
+x:textPosition.x,y:textPosition.y,
+color:document.getElementById("textColor").value,
+size:Math.max(5,Math.min(100,Number(document.getElementById("textSize").value)||24))
+});
+
+const n=textPage;
+document.getElementById("textDialog").style.display="none";
+textPosition=null;textPage=null;
+setTool("select");
+if(n===currentPage)renderPage(n);
+status("Teks berhasil ditambahkan!");
+}
+
+document.getElementById("textValue").onkeydown=e=>{
+if(e.key==="Enter"){e.preventDefault();confirmText();}
+};
+
+/* POINTER */
+
+function setupOverlay(n,canvas){
+canvas.onpointerdown=e=>{
+const p=getPosition(e,canvas);
+
+if(tool==="select"){
+selectedIndex=hitTest(n,p);
+if(selectedIndex>=0){
+dragging=true;
+dragStart=p;
+snapshot(n);
+canvas.setPointerCapture(e.pointerId);
+status("Objek dipilih. Geser untuk memindahkan.");
+}else{
+status("Objek tidak ditemukan.");
+}
+drawItems(n,canvas);
+return;
+}
+
+if(tool==="text"){openTextDialog(p,n);return;}
+
+if(tool==="image"){
+if(!imageToPlace){chooseImage();return;}
+const img=new Image();
+img.onload=()=>{
+snapshot(n);
+const ratio=Math.min(1,200/img.width);
+pageData[n].items.push({
+type:"image",img,x:p.x,y:p.y,
+width:img.width*ratio,height:img.height*ratio
+});
+imageToPlace=null;
+setTool("select");
+status("Gambar ditambahkan!");
+};
+img.src=imageToPlace;
+return;
+}
+
+if(tool==="pen"||tool==="highlight"){
+snapshot(n);
+drawing=true;
+canvas.setPointerCapture(e.pointerId);
+pageData[n].items.push({
+type:tool,color:getColor(),size:getSize(),points:[p]
+});
+}
+};
+
+canvas.onpointermove=e=>{
+const p=getPosition(e,canvas);
+
+if(tool==="select"&&dragging&&selectedIndex>=0){
+const item=pageData[n].items[selectedIndex];
+const dx=p.x-dragStart.x,dy=p.y-dragStart.y;
+
+if(item.points){
+item.points.forEach(point=>{point.x+=dx;point.y+=dy;});
+}else{
+item.x+=dx;item.y+=dy;
+}
+dragStart=p;
+drawItems(n,canvas);
+return;
+}
+
+if(drawing){
+const item=pageData[n].items.at(-1);
+if(item?.points){item.points.push(p);drawItems(n,canvas);}
+}
+};
+
+function stop(){
+dragging=false;
+drawing=false;
+dragStart=null;
+}
+canvas.onpointerup=stop;
+canvas.onpointercancel=stop;
+}
+
+/* IMAGE */
+
+function chooseImage(){document.getElementById("imageFile").click();}
+
+document.getElementById("imageFile").onchange=e=>{
+const file=e.target.files[0];
+if(!file)return;
+const reader=new FileReader();
+reader.onload=()=>{
+imageToPlace=reader.result;
+setTool("image");
+status("Gambar siap. Ketuk posisi PDF.");
+};
+reader.readAsDataURL(file);
+e.target.value="";
+};
+
+/* UNDO / DELETE */
+
+function undo(){
+const h=undoHistory[currentPage];
+if(!h?.length)return status("Tidak ada riwayat Undo.");
+pageData[currentPage].items=h.pop();
+selectedIndex=-1;
+renderPage(currentPage);
+status("Undo berhasil.");
+}
+
+function deleteSelected(){
+if(selectedIndex<0)return status("Pilih objek dahulu.");
+snapshot(currentPage);
+pageData[currentPage].items.splice(selectedIndex,1);
+selectedIndex=-1;
+renderPage(currentPage);
+status("Objek dihapus.");
+}
+
+function clearPage(){
+if(!pageData[currentPage])return;
+if(!confirm("Hapus semua editan?"))return;
+snapshot(currentPage);
+pageData[currentPage].items=[];
+selectedIndex=-1;
+renderPage(currentPage);
+status("Editan dihapus.");
+}
+
+/* NAVIGATION */
+
+function previousPage(){
+if(!pdfDoc||currentPage<=1)return;
+currentPage--;selectedIndex=-1;renderPage(currentPage);
+}
+function nextPage(){
+if(!pdfDoc||currentPage>=totalPages)return;
+currentPage++;selectedIndex=-1;renderPage(currentPage);
+}
+function changeZoom(v){
+if(!pdfDoc)return;
+zoom=Math.max(.4,Math.min(2.5,zoom+v));
+renderPage(currentPage);
+}
+
+/* SAVE */
+
+async function savePDF(){
+if(!originalBytes||!PDFLIB)return status("Buka atau buat PDF dahulu.");
+
+try{
+showLoading(true);
+status("Menyimpan PDF...");
+
+const output=await PDFLIB.PDFDocument.load(originalBytes.slice(0));
+const pages=output.getPages();
+
+for(let i=0;i<pages.length;i++){
+const data=pageData[i+1];
+if(!data?.items.length)continue;
+
+const scale=2;
+const canvas=document.createElement("canvas");
+canvas.width=Math.round(data.width*scale);
+canvas.height=Math.round(data.height*scale);
+const ctx=canvas.getContext("2d");
+ctx.scale(scale,scale);
+
+data.items.forEach(item=>{
+if(item.type==="text"){
+ctx.save();
+ctx.fillStyle=item.color;
+ctx.font="bold "+item.size+"px Arial";
+ctx.textBaseline="top";
+ctx.fillText(item.text,item.x,item.y);
+ctx.restore();
+}
+if(item.type==="pen"||item.type==="highlight"){
+if(item.points.length<2)return;
+ctx.save();
+ctx.beginPath();
+ctx.moveTo(item.points[0].x,item.points[0].y);
+item.points.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));
+ctx.strokeStyle=item.color;
+ctx.lineWidth=item.type==="highlight"?item.size*2:item.size;
+ctx.lineCap="round";ctx.lineJoin="round";
+if(item.type==="highlight")ctx.globalAlpha=.35;
+ctx.stroke();ctx.restore();
+}
+if(item.type==="image"&&item.img){
+ctx.drawImage(item.img,item.x,item.y,item.width,item.height);
+}
+});
+
+const png=await output.embedPng(canvas.toDataURL("image/png"));
+const size=pages[i].getSize();
+pages[i].drawImage(png,{x:0,y:0,width:size.width,height:size.height});
+}
+
+const bytes=await output.save();
+const url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+const a=document.createElement("a");
+a.href=url;
+a.download="PDF-Editor-V8.pdf";
+document.body.appendChild(a);
+a.click();
+a.remove();
+setTimeout(()=>URL.revokeObjectURL(url),5000);
+
+status("PDF berhasil disimpan!");
+}catch(e){
+console.error(e);
+status("Gagal menyimpan PDF: "+e.message);
+}finally{
+showLoading(false);
+}
+}
+</script>
+</body>
+</html>
